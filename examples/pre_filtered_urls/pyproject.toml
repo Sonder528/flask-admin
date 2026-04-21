@@ -1,0 +1,13 @@
+[project]
+name = "example-pre-filtered-urls"
+version = "0.1.0"
+description = "Pre-filtered URLs Flask-Admin Example."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "flask-admin",
+    "flask-sqlalchemy",
+]
+
+[tool.uv.sources]
+flask-admin = { path = "../../", editable = true }
