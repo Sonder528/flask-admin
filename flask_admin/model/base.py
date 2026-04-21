@@ -2029,6 +2029,205 @@ class BaseModelView(BaseView, ActionsMixin):
 
         return self.get_url(".index_view", **kwargs)
 
+    def get_filter_index(self, column_name: str, operation: str | None = None) -> int | None:
+        """
+        Get filter index by column name and optionally operation.
+
+        :param column_name:
+            Name of the column to filter on
+        :param operation:
+            Optional operation name (e.g., 'equals', 'contains'). If not provided,
+            returns the first filter for the column.
+
+        Example::
+
+            # Get index for first filter on 'name' column
+            idx = view.get_filter_index('name')
+
+            # Get index for 'contains' operation on 'name' column
+            idx = view.get_filter_index('name', 'contains')
+
+        :return: Filter index or None if not found
+        """
+        if not self._filters:
+            return None
+
+        for i, flt in enumerate(self._filters):
+            if flt.name == column_name:
+                if operation is None:
+                    return i
+                flt_op = flt.operation()
+                try:
+                    flt_op = flt_op._args[0]
+                except AttributeError:
+                    pass
+                if flt_op == operation:
+                    return i
+        return None
+
+    def get_list_url_for_filters(
+        self,
+        filters: t.Sequence[tuple[int | str, t.Any]] | None = None,
+        search: str | None = None,
+        page: int | None = None,
+        sort: int | None = None,
+        sort_desc: bool = False,
+        page_size: int | None = None,
+        extra_args: dict[str, t.Any] | None = None,
+    ) -> str:
+        """
+        Generate a list URL with the specified filters and other parameters.
+
+        This is a public API for generating pre-filtered list URLs that can be used
+        from details views or custom entry points.
+
+        :param filters:
+            List of filter specifications. Each item can be:
+            - `(filter_index, value)` - using filter index
+            - `(column_name, value)` - using column name (uses first filter for column)
+            - `((column_name, operation), value)` - using column name and operation
+
+            Example::
+
+                # Using filter index
+                filters=[(0, 'test'), (1, 'active')]
+
+                # Using column name
+                filters=[('name', 'test'), ('status', 'active')]
+
+                # Using column name and operation
+                filters=[(('name', 'contains'), 'test')]
+
+        :param search:
+            Search query string
+
+        :param page:
+            Page number (0-based)
+
+        :param sort:
+            Sort column index
+
+        :param sort_desc:
+            Whether to sort in descending order
+
+        :param page_size:
+            Number of items per page
+
+        :param extra_args:
+            Additional URL arguments
+
+        :return: URL string for the list view with specified parameters
+
+        Example usage::
+
+            # From a details view, generate a URL to show related items
+            class MyModelView(ModelView):
+                can_view_details = True
+
+                def get_save_return_url(self, model, is_created):
+                    # After saving, redirect to filtered list showing items
+                    # with same category
+                    return self.get_list_url_for_filters(
+                        filters=[('category', model.category)],
+                        search=model.name
+                    )
+
+            # Generate a pre-filtered URL from another view
+            @expose('/custom-entry/')
+            def custom_entry(self):
+                # Redirect to list view pre-filtered for active users
+                url = self.get_url('.index_view')
+                if some_condition:
+                    url = self.admin_view.get_list_url_for_filters(
+                        filters=[('status', 'active')],
+                        search='john'
+                    )
+                return redirect(url)
+        """
+        processed_filters: list[T_FILTER] | None = None
+
+        if filters:
+            processed_filters = []
+            for filter_spec, value in filters:
+                if isinstance(filter_spec, int):
+                    filter_idx = filter_spec
+                    if self._filters and 0 <= filter_idx < len(self._filters):
+                        filter_name = self._filters[filter_idx].name
+                        processed_filters.append((filter_idx, filter_name, value))
+                elif isinstance(filter_spec, str):
+                    filter_idx = self.get_filter_index(filter_spec)
+                    if filter_idx is not None:
+                        processed_filters.append((filter_idx, filter_spec, value))
+                elif isinstance(filter_spec, tuple) and len(filter_spec) == 2:
+                    column_name, operation = filter_spec
+                    filter_idx = self.get_filter_index(column_name, operation)
+                    if filter_idx is not None:
+                        processed_filters.append((filter_idx, column_name, value))
+
+        view_args = ViewArgs(
+            page=page,
+            page_size=page_size,
+            sort=sort,
+            sort_desc=1 if sort_desc else None,
+            search=search,
+            filters=processed_filters if processed_filters else None,
+            extra_args=extra_args,
+        )
+
+        return self._get_list_url(view_args)
+
+    def get_preserved_list_url(self) -> str:
+        """
+        Get the current list URL with all filters, search, sort, and pagination
+        parameters preserved.
+
+        This is useful for generating return URLs from details/edit views back to
+        the list view, ensuring the user returns to the same filtered/paginated
+        state.
+
+        :return: URL string for the current list view state
+
+        Example usage::
+
+            # In a custom view, redirect back to list with preserved state
+            @expose('/custom-action/', methods=['POST'])
+            def custom_action(self):
+                # Process action...
+                return redirect(self.get_preserved_list_url())
+
+        Note: This method only works when called from within the list view context
+        (i.e., when request.args contains the list parameters). For pre-filtered
+        URLs from other contexts, use :meth:`get_list_url_for_filters`.
+        """
+        view_args = self._get_list_extra_args()
+        return self._get_list_url(view_args)
+
+    def get_filter_url_parameter(self, filter_index: int, value: t.Any) -> dict[str, t.Any]:
+        """
+        Get the URL parameter key and value for a filter.
+
+        This can be useful when you need to build URLs manually.
+
+        :param filter_index:
+            Index of the filter in the filters list
+
+        :param value:
+            Filter value
+
+        :return: Dictionary with the URL parameter as key and value as value
+
+        Example::
+
+            params = view.get_filter_url_parameter(0, 'test')
+            # params might be {'flt0_0': 'test'} or {'flt0_name_contains': 'test'}
+            # depending on named_filter_urls setting
+        """
+        if self._filters and 0 <= filter_index < len(self._filters):
+            flt = self._filters[filter_index]
+            key = "flt0_%s" % self.get_filter_arg(filter_index, flt)
+            return {key: value}
+        return {}
+
     # Actions
     def is_action_allowed(self, name: str) -> bool:
         """

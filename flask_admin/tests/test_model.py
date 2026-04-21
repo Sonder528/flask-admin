@@ -884,3 +884,272 @@ def test_form_submit(app, admin, url, age, msg):
     assert rv.status_code == 200
     data = rv.data.decode("utf-8")
     assert all([part in data for part in msg.split("|")])
+
+
+class TestFilterUrlGeneration:
+    def test_get_filter_index(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1", "col2"])
+        admin.add_view(view)
+
+        assert view.get_filter_index("col1") == 0
+        assert view.get_filter_index("col2") == 1
+        assert view.get_filter_index("nonexistent") is None
+        assert view.get_filter_index("col1", "test") == 0
+        assert view.get_filter_index("col1", "nonexistent") is None
+
+    def test_get_filter_index_no_filters(self, app, admin):
+        view = MockModelView(Model)
+        admin.add_view(view)
+
+        assert view.get_filter_index("col1") is None
+
+    def test_get_list_url_for_filters_with_index(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1", "col2"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(filters=[(0, "test_value")])
+            assert "flt0_0=test_value" in url
+            assert "/admin/model/" in url
+
+    def test_get_list_url_for_filters_with_column_name(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1", "col2"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(filters=[("col1", "test_value")])
+            assert "flt0_0=test_value" in url
+            assert "/admin/model/" in url
+
+    def test_get_list_url_for_filters_with_column_and_operation(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1", "col2"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(
+                filters=[(("col1", "test"), "test_value")]
+            )
+            assert "flt0_0=test_value" in url
+            assert "/admin/model/" in url
+
+    def test_get_list_url_for_filters_with_search(self, app, admin):
+        view = MockModelView(Model, column_searchable_list=["col1"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(search="test_search")
+            assert "search=test_search" in url
+
+    def test_get_list_url_for_filters_with_page_and_sort(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(
+                filters=[("col1", "test")],
+                page=2,
+                sort=1,
+                sort_desc=True,
+                page_size=50,
+            )
+            assert "page=2" in url
+            assert "sort=1" in url
+            assert "desc=1" in url
+            assert "page_size=50" in url
+            assert "flt0_0=test" in url
+
+    def test_get_list_url_for_filters_with_extra_args(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(
+                filters=[("col1", "test")],
+                extra_args={"custom_param": "custom_value"},
+            )
+            assert "custom_param=custom_value" in url
+
+    def test_get_list_url_for_filters_invalid_filter(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(filters=[("nonexistent", "test")])
+            assert "flt" not in url
+
+    def test_get_list_url_for_filters_multiple_filters(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1", "col2"])
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(
+                filters=[("col1", "value1"), ("col2", "value2")]
+            )
+            assert "flt0_0=value1" in url
+            assert "flt1_1=value2" in url
+
+
+class TestPreservedListUrl:
+    def test_get_preserved_list_url(self, app, admin):
+        view = MockModelView(
+            Model,
+            column_filters=["col1", "col2"],
+            column_searchable_list=["col1"],
+        )
+        admin.add_view(view)
+
+        with app.test_request_context(
+            "/admin/model/?page=2&sort=1&desc=1&search=test&flt0_0=value1&flt1_1=value2&custom=extra"
+        ):
+            url = view.get_preserved_list_url()
+            assert "page=2" in url
+            assert "sort=1" in url
+            assert "desc=1" in url
+            assert "search=test" in url
+            assert "flt0_0=value1" in url
+            assert "flt1_1=value2" in url
+            assert "custom=extra" in url
+
+    def test_get_preserved_list_url_empty(self, app, admin):
+        view = MockModelView(Model)
+        admin.add_view(view)
+
+        with app.test_request_context("/admin/model/"):
+            url = view.get_preserved_list_url()
+            assert "/admin/model/" in url
+
+
+class TestFilterUrlParameter:
+    def test_get_filter_url_parameter(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1", "col2"])
+        admin.add_view(view)
+
+        params = view.get_filter_url_parameter(0, "test_value")
+        assert "flt0_0" in params
+        assert params["flt0_0"] == "test_value"
+
+    def test_get_filter_url_parameter_invalid_index(self, app, admin):
+        view = MockModelView(Model, column_filters=["col1"])
+        admin.add_view(view)
+
+        params = view.get_filter_url_parameter(100, "test_value")
+        assert params == {}
+
+    def test_get_filter_url_parameter_no_filters(self, app, admin):
+        view = MockModelView(Model)
+        admin.add_view(view)
+
+        params = view.get_filter_url_parameter(0, "test_value")
+        assert params == {}
+
+
+class TestFilterPersistenceInOperations:
+    def test_search_arguments_include_filters(self, app, admin):
+        view = MockModelView(
+            Model,
+            column_filters=["col1"],
+            column_searchable_list=["col1"],
+        )
+        admin.add_view(view)
+
+        client = app.test_client()
+        client.get("/admin/model/?search=test&flt0_0=filter_value&page=1&sort=0")
+
+        assert len(view.search_arguments) == 1
+        page, sort_field, sort_desc, search, filters = view.search_arguments[0]
+
+        assert page == 1
+        assert sort_field is not None
+        assert search == "test"
+        assert filters is not None
+        assert len(filters) == 1
+        assert filters[0] == (0, "col1", "filter_value")
+
+    def test_named_filter_urls(self, app, admin):
+        view = MockModelView(
+            Model,
+            column_filters=["col1", "col2"],
+            named_filter_urls=True,
+        )
+        admin.add_view(view)
+
+        with app.test_request_context():
+            url = view.get_list_url_for_filters(filters=[("col1", "test_value")])
+            assert "flt0_col1_test=test_value" in url
+
+    def test_get_filter_index_with_named_filters(self, app, admin):
+        view = MockModelView(
+            Model,
+            column_filters=["col1", "col2"],
+            named_filter_urls=True,
+        )
+        admin.add_view(view)
+
+        assert view.get_filter_index("col1") == 0
+        assert view.get_filter_index("col2") == 1
+
+
+class TestFilterUrlIntegration:
+    def test_generate_and_parse_filter_url(self, app, admin):
+        view = MockModelView(
+            Model,
+            column_filters=["col1", "col2"],
+            column_searchable_list=["col1", "col2"],
+        )
+        admin.add_view(view)
+
+        with app.test_request_context():
+            generated_url = view.get_list_url_for_filters(
+                filters=[("col1", "value1"), ("col2", "value2")],
+                search="test_search",
+                page=1,
+                sort=0,
+                sort_desc=True,
+            )
+
+        parsed_url = generated_url
+        assert "flt0_0=value1" in parsed_url
+        assert "flt1_1=value2" in parsed_url
+        assert "search=test_search" in parsed_url
+        assert "page=1" in parsed_url
+        assert "sort=0" in parsed_url
+        assert "desc=1" in parsed_url
+
+    def test_view_args_clone_preserves_filters(self, app, admin):
+        from flask_admin.model.base import ViewArgs
+
+        original_filters = [(0, "col1", "test_value")]
+        view_args = ViewArgs(
+            page=1,
+            sort=0,
+            sort_desc=1,
+            search="test",
+            filters=original_filters,
+            extra_args={"custom": "value"},
+        )
+
+        cloned = view_args.clone(page=2)
+
+        assert cloned.page == 2
+        assert cloned.sort == 0
+        assert cloned.sort_desc is True
+        assert cloned.search == "test"
+        assert cloned.filters == original_filters
+        assert cloned.extra_args == {"custom": "value"}
+
+    def test_view_args_clone_preserves_none_filters(self, app, admin):
+        from flask_admin.model.base import ViewArgs
+
+        view_args = ViewArgs(
+            page=0,
+            sort=None,
+            sort_desc=None,
+            search=None,
+            filters=None,
+        )
+
+        cloned = view_args.clone(page=1)
+
+        assert cloned.page == 1
+        assert cloned.filters is None
+        assert cloned.search is None
