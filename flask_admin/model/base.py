@@ -2052,8 +2052,15 @@ class BaseModelView(BaseView, ActionsMixin):
         if not self._filters:
             return None
 
+        pretty_column_name = prettify_name(column_name)
+        column_name_lower = column_name.lower()
+
         for i, flt in enumerate(self._filters):
-            if flt.name == column_name:
+            if (
+                flt.name == column_name
+                or flt.name == pretty_column_name
+                or flt.name.lower() == column_name_lower
+            ):
                 if operation is None:
                     return i
                 flt_op = flt.operation()

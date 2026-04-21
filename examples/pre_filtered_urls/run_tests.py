@@ -44,7 +44,7 @@ def create_app():
         can_edit = True
         page_size = 5
 
-    admin = Admin(app, name="测试", template_mode="bootstrap4")
+    admin = Admin(app, name="测试")
     admin.add_view(UserView(User, db.session, name="用户"))
 
     with app.app_context():
